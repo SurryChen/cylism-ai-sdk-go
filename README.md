@@ -57,3 +57,32 @@ func summarize(ctx context.Context, targetID, requestID, text string) (ai.Run, e
 AI 使用该来源的独立调用凭据，向管理员配置的地址发送
 `POST {"name":"tool_name","version":1,"arguments":{}}` 并读取 JSON 结果。
 服务端按版本分派请求，并在权限范围内返回数据。发布密钥与调用凭据分别配置。
+
+### Approved registered tools
+
+A registered `write` tool uses the same JSON request envelope as a `read`
+tool. A request with `X-Cylism-Tool-Preview: 1` uses the source's invocation
+Bearer credential and returns a read-only `approval.Preview`. The service
+returns a title, human-readable details and a lowercase SHA-256 hex binding
+for the business state reviewed by the administrator. Preview must never
+create a task or mutate the target.
+
+After the AI backend records a human approval, it sends the original request
+with both the invocation Bearer credential and `X-Cylism-Approval`. The
+approval package signs and verifies Ed25519 tokens using:
+
+```text
+payload   = base64url(raw UTF-8 claims JSON, no padding)
+signature = Ed25519(signing key, "cylism-tool-approval-v1." + payload)
+token     = payload + "." + base64url(signature, no padding)
+```
+
+The claims identify the AI origin, registered source, tool version, approval
+operation, run and approver. They bind the SHA-256 of the exact HTTP body and
+the preview binding. The recipient pins the source's raw base64url Ed25519
+public key, verifies both credentials, and checks its own application
+permissions. `approval.Verify` accepts an issued-at clock skew of 10 seconds
+and a maximum lifetime of 2 minutes. It takes the same decoded request and
+unmodified body received over HTTP. The recipient checks preview state and
+records the operation ID with the write in a single transaction. Duplicate
+valid deliveries return the original result or task ID.
